@@ -1,3 +1,7 @@
+import {hairMotion} from './hairMotion';
+import {schoolModels} from './schoolModels';
+import {decorate,seamHeight} from './textile';
+import type {SeamLine} from '../data/customization';
 import {pickSurface,projectPrint,type Anchor} from './surfacePrint';
 import {addLabel,labelView} from './labelDetails';
 import { drawPrint, hasArt, zones, type Prints, type PrintSide } from './ArtworkEditor';
@@ -11,6 +15,12 @@ import { Download, Pause, Play, RotateCcw } from 'lucide-react';
 import type { TShirtConfig } from '../data/customization';
 
 interface TShirt3DViewerProps {
+  output:TShirtConfig[];
+  scope:'lower'|'higher'|'both';
+  setScope:(scope:'lower'|'higher'|'both')=>void;
+  students:boolean;
+  cutsPanel:boolean;
+  onCut:(lines:SeamLine[])=>void;
   placing:boolean;
   place:(a:Anchor)=>void;
   stopPlacing:()=>void;
@@ -24,10 +34,20 @@ interface TShirt3DViewerProps {
 
 type CameraView = 'front' | 'angle' | 'back' | 'side';
 
-export function TShirt3DViewer({ config, prints, editing, select, move, inspect, placing, place, stopPlacing }: TShirt3DViewerProps) {
+export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPanel, onCut, prints, editing, select, move, inspect, placing, place, stopPlacing }: TShirt3DViewerProps) {
+  const [editCuts,setEditCuts]=useState(false);
+  const canEditCuts=cutsPanel&&!!config.cuts?.length;
+  const cutting=canEditCuts&&editCuts;
+  useEffect(()=>{if(!canEditCuts)setEditCuts(false)},[canEditCuts]);
+  const seamDrag=useRef<{id:number;line:number;point:number}|null>(null);
   const placementPointer=useRef<number|null>(null);
   const dirty = useRef(true);
-  const capture = useRef<()=>void>(()=>{});
+  const hairStep=useRef<ReturnType<typeof hairMotion>>(undefined);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const sheet=useRef<HTMLCanvasElement>(null);
+  const capture=useRef<(output:TShirtConfig[],prints:Prints,save:boolean)=>void>(()=>{});
+  const rowsFor=(choice:typeof scope)=>output.filter((c)=>c.category!==1||choice==='both'||(c.ageGroup??'lower')===choice);
+  const saveSheet=()=>sheet.current?.toBlob(blob=>{if(blob)download(blob,'WearNext-uniform-views.png')});
   const drag = useRef<{id:number; index:number; x:number; y:number} | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
@@ -117,18 +137,45 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
     scene.add(shirtGroup);
     shirtGroupRef.current = shirtGroup;
 
-    capture.current = () => {
-      const size = renderer.getSize(new THREE.Vector2());
-      const ratio = renderer.getPixelRatio();
-      renderer.setPixelRatio(1);
-      renderer.setSize(Math.min(3840,Math.round(1920 * camera.aspect)),Math.min(1920,Math.round(3840/camera.aspect)),false);
-      renderer.render(scene,camera);
-      renderer.domElement.toBlob(blob => {
-        if (blob) download(blob,'WearNext-mockup.png');
-      });
-      renderer.setPixelRatio(ratio);
-      renderer.setSize(size.x,size.y);
-      renderer.render(scene,camera);
+    capture.current=(rows,art,save)=>{
+      const canvas=sheet.current!;
+      const ctx=canvas.getContext('2d')!;
+      const tile=rows.length===1?880:560;
+      canvas.width=tile*6;canvas.height=(tile+80)*rows.length+64;
+      ctx.fillStyle='#101d30';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.textAlign='center';ctx.font='bold 26px Arial';ctx.fillStyle='#fff';
+      const size=renderer.getSize(new THREE.Vector2()),ratio=renderer.getPixelRatio();
+      const stage=new THREE.Scene();
+      for(const light of scene.children)if(light instanceof THREE.Light)stage.add(light.clone());
+      const views=[['Front',0,0,1],['Back',0,0,-1],['Left',1,0,0],['Right',-1,0,0],['Top',0,1,0],['Bottom',0,-1,0]] as const;
+      try{
+        renderer.setPixelRatio(1);renderer.setSize(tile,tile,false);
+        rows.forEach((c,row)=>{
+          const {model,release}=presentation(c,art);
+          stage.add(model);
+          try{
+            const y=64+row*(tile+80);
+            ctx.fillStyle='#ff955a';ctx.textAlign='left';
+            ctx.fillText(c.category===1?[(c.ageGroup==='higher'?'Higher (17–18)':'Lower (10–12)'),c.student==='girl'?'Girl':'Boy',c.uniform&&c.uniform!=='standard'?c.uniform:c.bottom&&c.bottom!=='pair'?c.bottom:c.student==='girl'?'Skirt':'Trousers'].join('   /   '):'WearNEXT   /   Garment',22,y+40);
+            const box=new THREE.Box3().setFromObject(model,true);
+            const center=box.getCenter(new THREE.Vector3()),extent=box.getSize(new THREE.Vector3());
+            views.forEach(([name,x,dy,z],i)=>{
+              const radius=.56*Math.max(x?extent.z:extent.x,dy?extent.z:extent.y);
+              const cam=new THREE.OrthographicCamera(-radius,radius,radius,-radius,.01,30);
+              if(dy)cam.up.set(0,0,-dy);
+              cam.position.set(x,dy,z).multiplyScalar(9).add(center);cam.lookAt(center);
+              renderer.render(stage,cam);
+              ctx.fillStyle='#e3e8ee';ctx.fillRect(tile*i+4,y+64,tile-8,tile-8);
+              ctx.drawImage(renderer.domElement,tile*i+4,y+64,tile-8,tile-8);
+              if(!row){ctx.fillStyle='#fff';ctx.textAlign='center';ctx.fillText(name,tile*(i+.5),43)}
+            });
+          }finally{stage.remove(model);release()}
+        });
+      }finally{
+        stage.children.forEach(l=>{if(l instanceof THREE.DirectionalLight)l.shadow.dispose()});
+        renderer.setPixelRatio(ratio);renderer.setSize(size.x,size.y);renderer.render(scene,camera);
+      }
+      if(save)saveSheet();else if(!dialog.current?.open)dialog.current?.showModal();
     };
 
     const resizeObserver = new ResizeObserver(() => {
@@ -163,6 +210,7 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
         }
       }
       controls.update();
+      if(hairStep.current?.(controls.getAzimuthalAngle(),performance.now()))dirty.current=true;
       if (dirty.current) {
         renderer.render(scene, camera);
         dirty.current = false;
@@ -193,7 +241,8 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
     };
   }, []);
 
-  // Rebuild 3D garment cleanly whenever customization config updates
+  // Only rebuild the mesh when its cut or material changes.
+  const meshKey=JSON.stringify({...config,cuts:null,panelColors:null,check:null,checkColor:null,checkSize:null,spec:null,bottom:null,bottomColor:null});
   useEffect(() => {
     const group = shirtGroupRef.current;
     if (!group) return;
@@ -240,7 +289,17 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
       maps.map.dispose();
       maps.normalMap.dispose();
     };
-  }, [config, inspect]);
+  }, [meshKey, inspect]);
+
+  useEffect(()=>{
+    const group=shirtGroupRef.current;
+    if(!group)return;
+    dirty.current=true;
+    const originals=group.children.filter(o=>o.name.startsWith('body')&&o instanceof THREE.Mesh) as THREE.Mesh[];
+    const base=originals.map(o=>o.material);
+    const release=decorate(group,config);
+    return ()=>{release?.();originals.forEach((o,i)=>{o.material=base[i];});};
+  },[meshKey,inspect,config.cuts,config.check,config.checkColor,config.checkSize,config.panelColors]);
 
   useEffect(() => {
     const group=shirtGroupRef.current;
@@ -267,7 +326,30 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
       }
     }
     return ()=>dispose.forEach(fn=>fn());
-  }, [prints, config, inspect]);
+  }, [prints, meshKey, inspect]);
+
+  useEffect(()=>{
+    const shirt=shirtGroupRef.current;
+    if(!shirt||!shirt.parent||!students)return;
+    const shared=new Set(shirt.children.map(o=>(o as THREE.Mesh).geometry));
+    const pair=schoolModels(shirt,config.bottom??'pair',config.bottomColor??'#243450',config);
+    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)hairStep.current=hairMotion(pair);
+    shirt.visible=false;
+    shirt.parent.add(pair);
+    dirty.current=true;
+    return ()=>{
+      shirt.visible=true;
+      hairStep.current=undefined;
+      pair.removeFromParent();
+      pair.traverse(o=>{
+        if(o instanceof THREE.Mesh&&!shared.has(o.geometry)){
+          o.geometry.dispose();
+          for(const m of [o.material].flat())m.dispose();
+        }
+      });
+      dirty.current=true;
+    };
+  },[students,config,prints,inspect]);
 
   const setView = (view: CameraView) => {
     setActiveView(view);
@@ -332,7 +414,40 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
     place(anchor);
     return true;
   }
+  useEffect(()=>{
+    if(cutting||students) setView('front');
+  },[cutting,students]);
+
+  function editSeam(e:React.PointerEvent<HTMLDivElement>,start:boolean) {
+    const camera=cameraRef.current,group=shirtGroupRef.current,lines=config.cuts;
+    if(!camera||!group||!lines?.length)return false;
+    const rect=e.currentTarget.getBoundingClientRect();
+    const ray=new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((e.clientX-rect.left)*2/rect.width-1,1-2*(e.clientY-rect.top)/rect.height),camera);
+    const uv=ray.intersectObjects(group.children.filter(o=>o.name.startsWith('body')),false)[0]?.uv;
+    if(!uv)return false;
+    const x=uv.x/2,y=1-uv.y/2.74;
+    if(start){
+      const line=lines.reduce((best,l,i)=>Math.abs(seamHeight(l,x)-y)<Math.abs(seamHeight(lines[best],x)-y)?i:best,0);
+      seamDrag.current={id:e.pointerId,line,point:x<.3?0:x>.7?2:1};
+    }
+    const grab=seamDrag.current;
+    if(!grab)return false;
+    const {line,point}=grab;
+    const weight=[(1-x)**2,2*x*(1-x),x*x][point];
+    const value=lines[line][point]+(y-seamHeight(lines[line],x))/Math.max(.1,weight);
+    const h=THREE.MathUtils.clamp(value,line?lines[line-1][point]+.04:.03,lines[line+1]?lines[line+1][point]-.04:.97);
+    onCut(lines.map((l,i)=>i===line?l.map((v,j)=>j===point?h:v) as SeamLine:l));
+    return true;
+  }
   function beginDrag(e:React.PointerEvent<HTMLDivElement>) {
+    if(cutting&&e.isPrimary&&e.button===0&&editSeam(e,true)){
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setAutoRotate(false);
+      targetCamPosRef.current=null;
+      return;
+    }
     if (!editing || !e.isPrimary || e.button!==0) return;
     if(placing && positionArt(e)){
       e.stopPropagation();
@@ -361,11 +476,28 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
   }
   return (
     <div className="relative flex h-full w-full flex-col">
+      {canEditCuts&&<button type="button" aria-pressed={cutting}
+        className="absolute top-2 right-4 z-20 cursor-pointer rounded-full border border-white/40 bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow aria-pressed:bg-orange-600"
+        onClick={()=>{seamDrag.current=null;setAutoRotate(false);setEditCuts(!cutting)}}>
+        {cutting?'Done · Rotate model':'Edit cuts'}
+      </button>}
+      <dialog ref={dialog} className="m-auto w-[96vw] max-w-none rounded-2xl bg-slate-900 p-4 text-white backdrop:bg-black/70">
+        <div className="mb-3 flex flex-wrap items-center gap-4"><strong className="mr-auto">Final preview</strong>
+          {config.category===1&&<label>Include <select aria-label="Final output" className="rounded-lg bg-slate-700 p-2" value={scope} onChange={e=>{
+            const next=e.target.value as typeof scope;
+            setScope(next);capture.current(rowsFor(next),prints,false)
+          }}><option value="lower">Lower (10–12)</option><option value="higher">Higher (17–18)</option><option value="both">Both ages</option></select></label>}
+          <button className="cursor-pointer rounded-lg bg-orange-600 px-4 py-2" onClick={saveSheet}>Download PNG</button>
+          <button className="cursor-pointer" onClick={()=>dialog.current?.close()}>Close</button>
+        </div>
+        <div className="overflow-auto"><canvas className="w-full min-w-[900px]" ref={sheet}/></div>
+      </dialog>
       {/* Interactive WebGL 3D Stage filling full available studio height */}
       <div
         ref={containerRef}
         onPointerDownCapture={beginDrag}
         onPointerMoveCapture={e=>{
+          if(cutting&&seamDrag.current?.id===e.pointerId){editSeam(e,false);return;}
           if(placementPointer.current===e.pointerId){positionArt(e);return;}
           const active=drag.current;
           if (active?.id!==e.pointerId) return;
@@ -374,11 +506,12 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
           if(uv) move(active.index,clamp(active.x+uv.x*100),clamp(active.y-uv.y*100));
         }}
         onLostPointerCapture={()=>{
+          seamDrag.current=null;
           drag.current=null;
           if(placementPointer.current!==null) stopPlacing();
           placementPointer.current=null;
         }}
-        style={{cursor:placing?'crosshair':undefined}}
+        style={{cursor:cutting?'ns-resize':placing?'crosshair':undefined}}
         className="relative min-h-[320px] w-full flex-1 cursor-grab active:cursor-grabbing"
         aria-label="Interactive 3D customizable T-shirt preview"
       />
@@ -401,7 +534,8 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
             </button>
           ))}
 
-          <button className="inline-flex cursor-pointer items-center gap-1 px-2 text-xs font-semibold" onClick={()=>capture.current()} title="Download current view">
+          <button className="cursor-pointer px-1 text-xs font-bold" onClick={()=>capture.current(rowsFor(scope),prints,false)}>Final preview</button>
+          <button className="inline-flex cursor-pointer items-center gap-1 px-2 text-xs font-semibold" onClick={()=>capture.current(rowsFor(scope),prints,true)} title="Download all six views">
             <Download size={15}/> PNG
           </button>
           <span className="mx-0.5 h-4 w-px bg-[#0B1F3A]/12" aria-hidden="true" />
@@ -428,9 +562,34 @@ export function TShirt3DViewer({ config, prints, editing, select, move, inspect,
           </button>
         </div>
         <p className="text-[10px] font-medium tracking-wide text-white/65">
-          {placing?'Tap the fabric to place the selected design':'Drag 360° · Scroll to zoom'}
+          {cutting?'Drag a seam to adjust it · Select Done to rotate':placing?'Tap the fabric to place the selected design':'Drag 360° · Scroll to zoom'}
         </p>
       </div>
     </div>
   );
+}
+
+function presentation(c:TShirtConfig,art:Prints){
+  const group=new THREE.Group(), maps=knitMaps(c.fabricId);
+  const surfaces=tailor(group,c,maps);
+  const label=addLabel(group,c,false);
+  const finish=decorate(group,c);
+  const cleanup:Array<()=>void>=[];
+  for(const side of zones){
+    const regular=art[side].filter(d=>!d.anchor&&hasArt(d));
+    const geo=surfaces[side];
+    if(geo&&regular.length){
+      const canvas=document.createElement('canvas');
+      drawPrint(canvas,regular);
+      const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;
+      cleanup.push(()=>map.dispose());
+      group.add(new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,roughness:.76})));
+    }else geo?.dispose();
+    art[side].forEach((d,i)=>{if(d.anchor&&hasArt(d)){const fn=projectPrint(group,d,i);if(fn)cleanup.push(fn)}});
+  }
+  const model=c.category===1?schoolModels(group,c.bottom??'pair',c.bottomColor??'#243450',c):group;
+  return {model,release(){
+    model.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();for(const mat of [obj.material].flat())mat.dispose()}});
+    cleanup.forEach(fn=>fn());label?.();finish?.();maps.map.dispose();maps.normalMap.dispose();
+  }};
 }

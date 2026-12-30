@@ -1,6 +1,9 @@
+import {Tailoring} from './Tailoring';
+import {PRODUCTS} from '../data/products';
+import {Pocket, Split} from 'lucide-react';
 import {labelNotes} from './labelDetails';
 import { fabricSwatch } from './fabric';
-import {useStudio,original} from './studio';
+import {useStudio,original,switchStudent,uniforms} from './studio';
 import {StudioTools,LayerPanel} from './StudioTools';
 import {PaletteIdeas} from './PaletteIdeas';
 import { ArtworkEditor, hasArt, type PrintSide } from './ArtworkEditor';
@@ -37,9 +40,11 @@ import {
   type FabricShade,
   type TShirtConfig,
 } from '../data/customization';
+import {PhotoPreview} from './PhotoPreview';
 import { TShirt3DViewer } from './TShirt3DViewer';
 
 type OptionPanelId =
+  | 'bottoms' | 'cuts' | 'pockets'
   | 'colors'
   | 'collar'
   | 'sleeves'
@@ -58,6 +63,9 @@ const OPTION_TABS: Array<{ id: OptionPanelId; label: string; icon: typeof Shirt 
   { id: 'colors', label: 'Shades', icon: Palette },
   { id: 'collar', label: 'Collar', icon: Shirt },
   { id: 'sleeves', label: 'Sleeves', icon: Layers },
+  { id:'bottoms', label:'Bottoms', icon:Scissors },
+  { id: 'pockets', label: 'Pockets', icon: Pocket },
+  { id: 'cuts', label: 'Cut & Sew', icon: Split },
   { id: 'buttons', label: 'Buttons', icon: CircleDot },
   { id: 'fabric', label: 'Fabric', icon: Grid2x2 },
   { id: 'logo', label: 'Logo & Art', icon: ImagePlus },
@@ -70,7 +78,7 @@ const STYLES = [
   ['V-neck', 'vneck', 'half'],
   ['Polo', 'polo', 'half-tipping'],
   ['Sleeveless', 'vneck', 'sleeveless'],
-  ['Tank', 'crew', 'tank'],
+  ['Shirt', 'shirt-point', 'half'],
   ['Hoodie', 'hood', 'full-rib'],
   ['Long sleeve', 'crew', 'full'],
 ] as const;
@@ -163,14 +171,27 @@ const LIGHT_HEXES = new Set([
 export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProps) {
   const studio=useStudio();
   const {setConfig,setPrints,history:{current:{config,prints}}}=studio;
+  const [catalog,showCatalog]=useState(true);
+  const [models,showModels]=useState(true);
+  const category=config.category??0;
+  const [photo,setPhoto]=useState(false);
+  const school=category===1;
+  const project=studio.history.current;
+  const age=config.ageGroup??'lower', scope=project.scope??age;
+  const output=school?uniforms(project):[config];
+  const allowed:Record<number,string[]>={1:['Shirt','Polo','Crew','Hoodie','Long sleeve'],2:['Shirt'],3:['Polo','Crew','V-neck','Long sleeve','Sleeveless'],4:['Shirt','Polo','Long sleeve','Crew'],5:['Hoodie','Long sleeve']};
   const [activePanel, setActivePanel] = useState<OptionPanelId>('colors');
+  useEffect(()=>{
+    if(activePanel==='buttons'&&!config.collarStyle.startsWith('shirt-')&&!['polo','mandarin'].includes(config.collarStyle)) setActivePanel('colors');
+  },[config.collarStyle,activePanel]);
   const [activeZone, setActiveZone] = useState<ColorZone>('body');
   const [selectedFamily, setSelectedFamily] = useState<'All' | FabricShade['family']>('All');
   const [shadeQuery, setShadeQuery] = useState('');
   const [hoveredShade, setHoveredShade] = useState<FabricShade | null>(null);
   const [zone, setSide] = useState<PrintSide>('front');
   const [selected,select]=useState(0);
-  const open=['tank','sleeveless'].includes(config.sleeveStyle);
+  const open=config.sleeveStyle==='sleeveless';
+  const shirt=config.collarStyle.startsWith('shirt-');
   const side=open && zone!=='front' && zone!=='back'?'front':zone;
   const index=Math.min(selected,prints[side].length-1);
   const [placing,setPlacing]=useState(false);
@@ -189,6 +210,8 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
 
   const getZoneColor = (zone: ColorZone) => {
     switch (zone) {
+      case 'thread':return config.threadColor??config.bottomColor??'#243450';
+      case 'bottom':return config.bottomColor??'#243450';
       case 'body':
         return config.bodyColor;
       case 'sleeves':
@@ -205,6 +228,8 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
   const setZoneColor = (zone: ColorZone, hex: string) => {
     setConfig((prev) => ({
       ...prev,
+      ...(zone==='bottom'&&{bottomColor:hex}),
+      ...(zone==='thread'&&{threadColor:hex}),
       ...(zone === 'body' && { bodyColor: hex }),
       ...(zone === 'sleeves' && { sleevesColor: hex }),
       ...(zone === 'collar' && { collarColor: hex }),
@@ -234,6 +259,34 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
   const selectedSleeve = SLEEVE_OPTIONS.find((o) => o.id === config.sleeveStyle);
   const selectedFabric = FABRIC_OPTIONS.find((o) => o.id === config.fabricId);
 
+  const chooseCategory=(id:number)=>{
+    if(id!==category){
+      const garment=STYLES.find(([name])=>name===allowed[id]?.[0])??STYLES[0];
+      studio.commit(p=>{
+        const config={...p.config,category:id,uniform:undefined,ageGroup:undefined,collarStyle:garment[1],sleeveStyle:garment[2],pocket:id===4?'double' as const:undefined,student:undefined};
+        const base={config,prints:p.prints};
+        return id===1?switchStudent(base,'boy','lower'):base;
+      });
+    }
+    setActivePanel('colors');showModels(true);showCatalog(false);setActiveZone('body');window.scrollTo(0,0);
+  };
+  if(catalog) return <section className="h-full overflow-auto bg-[#f3f6fa] px-5 py-8 text-[#0B1F3A]">
+    <div className="mx-auto max-w-6xl">
+      <button className="mb-5 cursor-pointer text-sm" onClick={onGoHome}>← Home</button>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-serif text-4xl">Choose your <i className="text-[#F26522]">collection</i></h1>
+        <button className="cursor-pointer rounded-full bg-[#0B1F3A] px-5 py-2 text-sm text-white" onClick={()=>chooseCategory(0)}>All garment styles →</button>
+      </div>
+      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+        {PRODUCTS.map(p=><button key={p.slug} className="group cursor-pointer overflow-hidden rounded-2xl border border-slate-200 bg-white text-left hover:border-orange-400"
+          onClick={()=>{if(allowed[p.id])chooseCategory(p.id);else window.location.hash='#/products?item='+p.slug}}>
+          <img className="h-36 w-full bg-slate-100 object-contain transition-transform group-hover:scale-105" src={p.image} alt=""/>
+          <div className="p-4"><strong className="block text-sm">{p.name}</strong><span className="text-xs text-[#b6420d]">{allowed[p.id]?'Customize in 3D':'View product'} →</span></div>
+        </button>)}
+      </div>
+    </div>
+  </section>;
+  const students=school&&models&&!['logo','cuts','fabric','labels','pockets'].includes(activePanel);
   return (
     <div className="flex w-full flex-col bg-[#F5F8FC] text-[#0B1F3A] lg:h-full lg:flex-row lg:overflow-hidden">
       {/* LEFT / CENTER: Full-Screen 3D T-Shirt Studio */}
@@ -243,11 +296,11 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={onGoHome}
+              onClick={()=>showCatalog(true)}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#0B1F3A]/12 bg-white/85 px-3 py-1.5 text-xs font-semibold text-[#0B1F3A] shadow-sm backdrop-blur-md transition-all hover:border-[#0B1F3A]/30 hover:bg-white"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Home
+              Collections
             </button>
             <div className="leading-none">
               <h1 className="font-serif text-2xl tracking-tight text-white sm:text-3xl">
@@ -256,8 +309,71 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
             </div>
           </div>
 
+
+        </div>
+
+        {school&&<div className="z-10 mx-auto flex flex-wrap items-center justify-center gap-2 p-2 text-xs text-white">
+          <button className="cursor-pointer rounded-full border border-white/50 px-3 py-2 font-semibold aria-pressed:bg-orange-600" aria-pressed={photo} onClick={()=>{setPhoto(!photo);setPlacing(false)}}>{photo?'View 3D':'Photo mockup'}</button>
+          <select aria-label="Age group" className="rounded-lg bg-slate-800 p-2" value={age} onChange={e=>{
+            const next=e.target.value as typeof age;
+            studio.commit(p=>switchStudent(p,config.student??'boy',next,'both'));showModels(true)
+          }}><option value="lower">Lower (10–12)</option><option value="higher">Higher (17–18)</option></select>
+          {(['boy','girl'] as const).map(person=><button key={person} aria-pressed={(config.student??'boy')===person}
+            className="rounded-full border border-white/40 px-4 py-1.5 aria-pressed:bg-white aria-pressed:text-slate-900 cursor-pointer"
+            onClick={()=>{if((config.student??'boy')!==person)studio.commit(p=>switchStudent(p,person,age,scope));showModels(true)}}>
+            {person==='boy'?'Boy':'Girl'}</button>)}
+          {([config.student??'boy'] as const).map(person=>{
+            const i=person==='boy'?0:1;
+            const outfit=uniforms(project)[(age==='lower'?0:2)+i];
+            const current=outfit.uniform&&outfit.uniform!=='standard'?outfit.uniform:outfit.bottom;
+            return <label key={person} className="capitalize"><select aria-label="Uniform" className="rounded-lg bg-slate-800 p-2" value={!current||current==='pair'?(i?'skirt':'trousers'):current} onChange={e=>{
+              const value=e.target.value;
+              const uniform=value==='pinafore'||value==='chudidhar'?value:'standard';
+              const bottom=uniform==='pinafore'?'skirt':uniform==='chudidhar'?'trousers':value as TShirtConfig['bottom'];
+              studio.commit(p=>{const next=switchStudent(p,person,age,scope);return {...next,config:{...next.config,uniform,bottom,collarStyle:uniform==='chudidhar'?'mandarin':'shirt-point',sleeveStyle:uniform==='chudidhar'?'full':'half'}}});
+              setActivePanel('bottoms');showModels(true)
+            }}><option value="pinafore">Pinafore</option><option value="skirt">Skirt + Shirt</option><option value="chudidhar">Chudidhar</option><option value="trousers">Trousers + Shirt</option><option value="shorts">Shorts + Shirt</option></select></label>
+          })}
+        </div>}
+        {/* Massive Interactive 3D T-Shirt Canvas */}
+        <div className="relative flex-1 min-h-[405px] lg:min-h-0">
+          {school&&photo?<PhotoPreview rows={output} prints={prints} scope={age}/>:<TShirt3DViewer output={output} scope={scope} setScope={value=>studio.commit(p=>({...p,scope:value}))} students={students} cutsPanel={activePanel==='cuts'} onCut={cuts=>studio.commit(p=>({...p,config:{...p.config,cuts}}),'seams')} placing={placing && activePanel==='logo' && hasArt(prints[side][index])}
+            place={anchor=>updateLayer(index,{anchor})} stopPlacing={()=>setPlacing(false)} inspect={activePanel==='labels'?'labels':activePanel==='fabric'?'fabric':null} select={select} move={(i,x,y)=>updateLayer(i,{x,y})} config={config} prints={prints} editing={activePanel === 'logo' ? side : null} />}
+        </div>
+      </div>
+
+      {/* RIGHT SIDEBAR: All-in-One Instant Controls & 108 Shades */}
+      <aside className="flex w-full shrink-0 flex-col border-t border-[#0B1F3A]/10 bg-white lg:h-full lg:w-[410px] lg:border-t-0 lg:border-l xl:w-[450px]">
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-3">
+          <label className="flex flex-1 items-center gap-3 text-sm font-bold text-slate-900">Customize
+            <select className="min-w-32 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5" value={activePanel}
+              onChange={e=>{const id=e.target.value as OptionPanelId;setActivePanel(id);if(id==='bottoms')showModels(true)}}>
+              {OPTION_TABS.filter(t=>school||t.id!=='bottoms').filter(t=>t.id!=='buttons'||shirt||['polo','mandarin'].includes(config.collarStyle)).map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
+          </label>
+          {school&&!photo&&(<button className="cursor-pointer rounded-full bg-orange-600 px-3 py-1.5" onClick={()=>{showModels(!students);if(!students)setActivePanel('colors')}}>{students?'Edit shirt':'View student'}</button>)}
+        </div>
+        <StudioTools studio={studio}/>
+        {/* Scrollable Active Control Panel Body */}
+        <div key={activePanel} className="flex-1 overflow-y-auto p-4 sm:p-5">
+          {school&&activePanel==='bottoms'&&<Bottoms c={config} patch={patch=>studio.commit(p=>({...p,config:{...p.config,...patch}}),'bottom-'+Object.keys(patch)[0])}/>}
+          {['pockets','cuts'].includes(activePanel)&&<Tailoring c={config} tab={activePanel} patch={patch=>studio.commit(p=>({...p,config:{...p.config,...patch}}),Object.keys(patch)[0]==='cuts'?'seams':undefined)}/>}
+          {activePanel==='colors'&&<div className="mb-4 space-y-3">
+            <details><summary className="cursor-pointer text-sm font-semibold">Garment style & colour presets</summary>
+            <div className="mt-2 rounded-xl bg-slate-900 p-3">
+        <div className="mx-auto flex max-w-full flex-wrap justify-center gap-1 px-3 pt-3" aria-label="Garment styles" role="group">
+          {STYLES.filter(([name])=>!allowed[category]||allowed[category].includes(name)).map(([name, collarStyle, sleeveStyle]) => (
+            <button key={name} type="button"
+              aria-pressed={name === 'Shirt' ? shirt : config.collarStyle === collarStyle && config.sleeveStyle === sleeveStyle}
+              onClick={() => setConfig(p => ({ ...p, uniform:undefined, collarStyle, sleeveStyle }))}
+              className="cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-xs font-medium text-white/80 hover:bg-white/10 aria-pressed:border-white aria-pressed:bg-white aria-pressed:text-black">
+              {name}
+            </button>
+          ))}
+        </div>
+
           {/* Compact One-Click Color Presets */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="flex items-center gap-1.5 flex-wrap pt-3 pb-0.5">
             {PRESETS.map((preset) => (
               <button
                 key={preset.name}
@@ -283,29 +399,17 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="mx-auto flex max-w-full flex-wrap justify-center gap-1 px-3 pt-3" aria-label="Garment styles" role="group">
-          {STYLES.map(([name, collarStyle, sleeveStyle]) => (
-            <button key={name} type="button"
-              aria-pressed={config.collarStyle === collarStyle && config.sleeveStyle === sleeveStyle}
-              onClick={() => setConfig(p => ({ ...p, collarStyle, sleeveStyle }))}
-              className="cursor-pointer rounded-full border border-white/15 px-3 py-1.5 text-xs font-medium text-white/80 hover:bg-white/10 aria-pressed:border-white aria-pressed:bg-white aria-pressed:text-black">
-              {name}
-            </button>
-          ))}
-        </div>
-
+            </div></details>
         {/* Floating Quick Paint Zone Pills (left edge on xl desktop, top-center compact elsewhere) */}
-        <div className="relative z-10 flex flex-wrap items-center justify-center gap-1.5 px-4 pt-2 xl:absolute xl:top-1/2 xl:left-5 xl:-translate-y-1/2 xl:flex-col xl:items-start xl:pt-0">
-          {COLOR_ZONES.map((z) => {
+        <div className="flex flex-wrap gap-2 rounded-xl bg-slate-900 p-3">
+          {COLOR_ZONES.filter(z=>school||!["thread","bottom"].includes(z.id)).map((z) => {
             const isSelected = activeZone === z.id;
             return (
               <button
                 key={z.id}
                 type="button"
                 onClick={() => {
-                  setActiveZone(z.id);
+                  setActiveZone(z.id);if(z.id==='thread'||z.id==='bottom')showModels(true);
                   setActivePanel('colors');
                 }}
                 className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-md transition-all ${
@@ -324,43 +428,8 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
           })}
         </div>
 
-        {/* Massive Interactive 3D T-Shirt Canvas */}
-        <div className="relative flex-1 min-h-[405px] lg:min-h-0">
-          <TShirt3DViewer placing={placing && activePanel==='logo' && hasArt(prints[side][index])}
-            place={anchor=>updateLayer(index,{anchor})} stopPlacing={()=>setPlacing(false)} inspect={activePanel==='labels'?'labels':activePanel==='fabric'?'fabric':null} select={select} move={(i,x,y)=>updateLayer(i,{x,y})} config={config} prints={prints} editing={activePanel === 'logo' ? side : null} />
-        </div>
-      </div>
 
-      {/* RIGHT SIDEBAR: All-in-One Instant Controls & 108 Shades */}
-      <aside className="flex w-full shrink-0 flex-col border-t border-[#0B1F3A]/10 bg-white lg:h-full lg:w-[410px] lg:border-t-0 lg:border-l xl:w-[450px]">
-        {/* 8-Tool Icon Grid (Compact, Zero-Scroll Access) */}
-        <div className="grid grid-cols-4 gap-1.5 border-b border-[#0B1F3A]/8 bg-[#FAFCFF] p-3">
-          {OPTION_TABS.map(({ id, label, icon: Icon }) => {
-            const isActive = activePanel === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setActivePanel(id)}
-                className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-[11px] font-semibold transition-all duration-150 ${
-                  isActive
-                    ? 'border-[#F26522] bg-[#0B1F3A] text-white shadow-sm'
-                    : 'border-transparent bg-white text-[#4B5C70] hover:border-[#0B1F3A]/12 hover:text-[#0B1F3A]'
-                }`}
-              >
-                <Icon
-                  className={`h-4 w-4 ${isActive ? 'text-[#F26522]' : 'text-[#F26522]'}`}
-                  strokeWidth={2}
-                />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <StudioTools studio={studio}/>
-        {/* Scrollable Active Control Panel Body */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+          </div>}
           {/* 1. SHADES (108 swatches right next to 3D shirt!) */}
           {activePanel === 'colors' && (
             <div className="space-y-3.5">
@@ -490,7 +559,11 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
                 Collar <span className="italic text-[#F26522]">Styles</span>
               </h2>
               <div className="space-y-2">
-                {COLLAR_OPTIONS.map((opt) => {
+                {config.collarStyle!=='hood'&&<div className="flex items-center justify-between rounded-xl border border-slate-200 p-4">
+                  <label><input type="checkbox" checked={!!config.pipingColor} onChange={e=>{const on=e.target.checked;setConfig(c=>({...c,pipingColor:on?'#f26522':undefined}))}}/> Contrast piping</label>
+                  {config.pipingColor&&<input aria-label="Piping colour" type="color" value={config.pipingColor} onChange={e=>{const pipingColor=e.target.value;setConfig(c=>({...c,pipingColor}))}}/>}
+                </div>}
+                {COLLAR_OPTIONS.filter(o=>shirt ? o.id.startsWith('shirt-') : category===5 ? ['hood','crew'].includes(o.id) : !o.id.startsWith('shirt-')&&(!category||o.id!=='hood'||school)).map((opt) => {
                   const active = config.collarStyle === opt.id;
                   return (
                     <button
@@ -526,7 +599,7 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
                 Sleeve <span className="italic text-[#F26522]">Options</span>
               </h2>
               <div className="space-y-2">
-                {SLEEVE_OPTIONS.map((opt) => {
+                {SLEEVE_OPTIONS.filter(o=>shirt ? ['half','full'].includes(o.id) : category===5 ? o.id.startsWith('full') : ![1,4].includes(category)||o.id!=='sleeveless').map((opt) => {
                   const active = config.sleeveStyle === opt.id;
                   return (
                     <button
@@ -562,7 +635,9 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
                 Buttons &amp; <span className="italic text-[#F26522]">Placket</span>
               </h2>
               <div className="space-y-2.5">
-                {BUTTON_OPTIONS.map((opt) => {
+                {BUTTON_OPTIONS.map(o => shirt && o.count ? {
+                  ...o, count: o.count+5, label: o.label.replace(/^\d-Button/, (o.count+5)+'-Button')
+                } : o).map((opt) => {
                   const active = config.buttonStyle === opt.id;
                   return (
                     <button
@@ -767,7 +842,7 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
               type="button"
               onClick={() => {
                 resetId.current++;
-                studio.commit(()=>original);
+                studio.commit(()=>original);showCatalog(true);
                 change('front');
               }}
               title="Reset design"
@@ -788,4 +863,22 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
       </aside>
     </div>
   );
+}
+
+function Bottoms({c,patch}:{c:TShirtConfig;patch:(p:Partial<TShirtConfig>)=>void}){
+  const girl=c.student==='girl';
+  const style=!c.bottom||c.bottom==='pair'?(girl?'skirt':'trousers'):c.bottom;
+  return <section className="grid gap-5 text-sm font-semibold text-slate-900">
+    <h3 className="text-xl">{girl?'Girl':'Boy'} · Bottoms</h3>
+    <div className="flex gap-2">{(['trousers','shorts','skirt'] as const).map(bottom=>
+      <button key={bottom} aria-pressed={style===bottom} className="rounded-xl border px-4 py-3 capitalize aria-pressed:bg-slate-900 aria-pressed:text-white cursor-pointer" onClick={()=>patch({bottom,uniform:'standard'})}>{bottom}</button>)}</div>
+    <label className="flex justify-between">Fabric colour<input type="color" value={c.bottomColor??'#243450'} onChange={e=>patch({bottomColor:e.target.value})}/></label>
+    <label className="flex justify-between">Side thread<input type="color" value={c.threadColor??c.bottomColor??'#243450'} onChange={e=>patch({threadColor:e.target.value})}/></label>
+    <label className="flex justify-between">Hem stripe<input type="color" value={c.hemColor??c.bottomColor??'#243450'} onChange={e=>patch({hemColor:e.target.value})}/></label>
+    {style!=='trousers'&&<label className="flex justify-between">Sock colour<input type="color" value={c.sockColor??'#f6f5ed'} onChange={e=>patch({sockColor:e.target.value})}/></label>}
+    <label>Length · {(c.bottomLength??0)>0?'Longer':c.bottomLength?'Shorter':'Regular'}<input className="w-full accent-orange-600" type="range" min="-1" max="1" step=".05" value={c.bottomLength??0} onChange={e=>patch({bottomLength:+e.target.value})}/></label>
+    <label>Hem width · {Math.round(100*(c.bottomWidth??1))}%<input className="w-full accent-orange-600" type="range" min=".85" max="1.12" step=".01" value={c.bottomWidth??1} onChange={e=>patch({bottomWidth:+e.target.value})}/></label>
+    {style==='skirt'&&<label className="flex justify-between">Pleats<select value={c.pleats??18} onChange={e=>patch({pleats:+e.target.value})}>{[0,12,18,24].map(n=><option key={n} value={n}>{n||'Plain A-line'}</option>)}</select></label>}
+    <button className="rounded-xl bg-slate-100 p-3 cursor-pointer" onClick={()=>patch({uniform:undefined,bottom:undefined,threadColor:undefined,sockColor:undefined,bottomWidth:undefined,bottomLength:undefined,hemColor:undefined,bottomColor:undefined,pleats:undefined})}>Reset bottoms</button>
+  </section>
 }

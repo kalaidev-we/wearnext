@@ -1,7 +1,7 @@
-export type ColorZone = 'body' | 'sleeves' | 'collar' | 'cuffs' | 'inner';
+export type ColorZone = 'bottom'|'thread'| 'body' | 'sleeves' | 'collar' | 'cuffs' | 'inner';
 
-export type CollarStyleId = 'polo' | 'mandarin' | 'crew' | 'vneck' | 'zip-polo' | 'hood';
-export type SleeveStyleId = 'half' | 'half-tipping' | 'full' | 'full-rib' | 'raglan' | 'sleeveless' | 'tank';
+export type CollarStyleId = 'sports'|'shirt-sports'| 'shirt-point' | 'shirt-spread' | 'shirt-band' | 'polo' | 'mandarin' | 'crew' | 'vneck' | 'zip-polo' | 'hood';
+export type SleeveStyleId = 'half' | 'half-tipping' | 'full' | 'full-rib' | 'raglan' | 'sleeveless';
 export type ButtonStyleId = '2-button' | '3-button' | 'concealed' | 'contrast';
 export type LogoMethodId = 'embroidery' | 'screen-print' | 'dtf' | 'heat-transfer';
 export type FitStyleId = 'regular' | 'slim' | 'relaxed' | 'athletic';
@@ -166,6 +166,11 @@ export const FABRIC_SHADES: FabricShade[] = [
 
 export const COLLAR_OPTIONS: Array<{ id: CollarStyleId; label: string; detail: string }> = [
   { id: 'hood', label: 'Zip Hoodie', detail: 'Folded hood and full-length zip' },
+  { id:'sports',label:'Sports Collar',detail:'Folded collar with twin contrast stripes' },
+  { id:'shirt-sports',label:'Sports Collar',detail:'Folded collar with twin contrast stripes' },
+  { id: 'shirt-point', label: 'Point Collar', detail: 'Classic pointed tips for a uniform shirt' },
+  { id: 'shirt-spread', label: 'Spread Collar', detail: 'Wider opening between the collar tips' },
+  { id: 'shirt-band', label: 'Band Collar', detail: 'Upright collar without folded tips' },
   { id: 'polo', label: 'Classic Polo', detail: 'Structured flat-knit collar with contrast tipping' },
   { id: 'mandarin', label: 'Mandarin Collar', detail: 'Sleek stand-up executive neckline' },
   { id: 'crew', label: 'Round Crew Neck', detail: 'Timeless ribbed collar for everyday comfort' },
@@ -199,7 +204,6 @@ export const SLEEVE_OPTIONS: Array<{ id: SleeveStyleId; label: string; detail: s
   { id: 'full-rib', label: 'Full + Rib Cuff', detail: 'Long sleeve with knit ribbed cuffs' },
   { id: 'full', label: 'Full Sleeve', detail: 'Full-length tailored sleeve' },
   { id: 'sleeveless', label: 'Sleeveless', detail: 'Bound armholes with wide shoulders' },
-  { id: 'tank', label: 'Tank', detail: 'Narrow shoulders with a deep arm opening' },
   { id: 'raglan', label: 'Contrast Panel', detail: 'Two-tone athletic shoulder panel look' },
 ];
 
@@ -225,7 +229,32 @@ export const FIT_OPTIONS: Array<{ id: FitStyleId; label: string; detail: string 
   { id: 'athletic', label: 'Athletic Fit', detail: 'Structured shoulders, active taper' },
 ];
 
+export type Pocket = 'none'|'left'|'right'|'double'|'pouch';
+export type SeamLine = [number,number,number];
 export interface TShirtConfig {
+  category?: number;
+  bottom?: 'pair'|'shorts'|'trousers'|'skirt';
+  ageGroup?:'lower'|'higher';
+  pipingColor?:string;
+  uniform?:'pinafore'|'chudidhar'|'standard';
+  threadColor?:string;
+  sockColor?:string;
+  student?: 'boy'|'girl';
+  hemColor?:string;
+  bottomLength?:number;
+  bottomWidth?:number;
+  pleats?:number;
+  bottomColor?:string;
+  spec?:Record<string,string>;
+  pocket?: Pocket;
+  pocketShape?: 'square'|'point'|'flap';
+  pocketColor?: string;
+  pocketScale?: number;
+  cuts?: SeamLine[];
+  panelColors?: string[];
+  check?: 'plain'|'gingham'|'windowpane'|'tartan';
+  checkSize?: number;
+  checkColor?: string;
   bodyColor: string;
   sleevesColor: string;
   collarColor: string;
@@ -261,4 +290,5 @@ export const COLOR_ZONES: Array<{ id: ColorZone; label: string }> = [
   { id: 'collar', label: 'Collar' },
   { id: 'cuffs', label: 'Cuffs & Trim' },
   { id: 'inner', label: 'Inner Neck' },
+  { id:'bottom',label:'Bottoms' },{id:'thread',label:'Side thread'},
 ];
