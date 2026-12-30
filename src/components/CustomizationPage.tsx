@@ -337,7 +337,7 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
         </div>}
         {/* Massive Interactive 3D T-Shirt Canvas */}
         <div className="relative flex-1 min-h-[405px] lg:min-h-0">
-          {school&&photo?<PhotoPreview rows={output} prints={prints} scope={age}/>:<TShirt3DViewer output={output} scope={scope} setScope={value=>studio.commit(p=>({...p,scope:value}))} students={students} cutsPanel={activePanel==='cuts'} onCut={cuts=>studio.commit(p=>({...p,config:{...p.config,cuts}}),'seams')} placing={placing && activePanel==='logo' && hasArt(prints[side][index])}
+          {school&&photo?<PhotoPreview index={(age==='lower'?0:2)+(config.student==='girl'?1:0)} rows={output} prints={prints} scope={age}/>:<TShirt3DViewer output={output} scope={scope} setScope={value=>studio.commit(p=>({...p,scope:value}))} students={students} cutsPanel={activePanel==='cuts'} onCut={cuts=>studio.commit(p=>({...p,config:{...p.config,cuts}}),'seams')} placing={placing && activePanel==='logo' && hasArt(prints[side][index])}
             place={anchor=>updateLayer(index,{anchor})} stopPlacing={()=>setPlacing(false)} inspect={activePanel==='labels'?'labels':activePanel==='fabric'?'fabric':null} select={select} move={(i,x,y)=>updateLayer(i,{x,y})} config={config} prints={prints} editing={activePanel === 'logo' ? side : null} />}
         </div>
       </div>

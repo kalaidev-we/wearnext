@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import type {TShirtConfig} from '../data/customization';
 import {drawPrint,hasArt,type Prints} from './ArtworkEditor';
 import {download} from './studio';
@@ -108,7 +108,9 @@ export function renderPhoto(canvas:HTMLCanvasElement,img:HTMLImageElement,rows:T
   });
 }
 
-export function PhotoPreview({rows,prints,scope}:{rows:TShirtConfig[];prints:Prints;scope:string}){
+const PhotoMesh=lazy(()=>import('./PhotoMesh').then(m=>({default:m.PhotoMesh})));
+export function PhotoPreview({rows,prints,scope,index}:{rows:TShirtConfig[];prints:Prints;scope:string;index:number}){
+  const [mesh,setMesh]=useState(false);
   const ref=useRef<HTMLCanvasElement>(null);
   const [all,setAll]=useState(scope==='both');
   const [image,setImage]=useState<HTMLImageElement>();
@@ -132,12 +134,14 @@ export function PhotoPreview({rows,prints,scope}:{rows:TShirtConfig[];prints:Pri
       }
     });
     return ()=>cancelAnimationFrame(id);
-  },[image,rows,prints,scope,all]);
+  },[image,rows,prints,scope,all,mesh]);
   return <div className="absolute inset-0 flex flex-col items-center gap-2 p-2 text-center text-xs text-white">
     {!image&&<p>{error?'Photo unavailable. Switch to 3D.':'Loading mockup…'}</p>}
+    <button className="rounded-full bg-white/15 px-4 py-2" onClick={()=>setMesh(!mesh)}>{mesh?'Back to photo':'3D photo mesh · Beta'}</button>
+    {mesh&&image?<Suspense fallback={<p>Preparing mesh…</p>}><PhotoMesh image={image} rows={rows} prints={prints} index={index}/></Suspense>:<>
     <label className="inline-flex gap-2"><input type="checkbox" checked={all} onChange={e=>setAll(e.target.checked)}/> Show both age groups</label>
     <canvas ref={ref} className="min-h-0 w-full flex-1 object-contain" aria-label="School uniform front mockup"/>
     <p>Fixed outfits · Colours, panels and front artwork only. Use 3D for fit and placement.</p>
-    <button disabled={!image} className="cursor-pointer rounded-full bg-white px-4 py-2 font-semibold text-slate-900" onClick={()=>ref.current?.toBlob(blob=>{if(blob)download(blob,'WearNext-photo.png')})}>Download photo PNG</button>
+    <button disabled={!image} className="cursor-pointer rounded-full bg-white px-4 py-2 font-semibold text-slate-900" onClick={()=>ref.current?.toBlob(blob=>{if(blob)download(blob,'WearNext-photo.png')})}>Download photo PNG</button></>}
   </div>
 }
