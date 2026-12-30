@@ -19,6 +19,10 @@ function weave(id: string) {
     const x = i*16*PI/n, y=j*16*PI/n;
     seed = (Math.imul(seed,1664525)+1013904223)>>>0;
     const fuzz = seed/4294967296-.5;
+    // Material Maker weave.mmg, evaluated over a seamless 16 by 16 thread tile.
+    const warp=i/16, weft=j/16;
+    const over=(a:number,b:number)=>Math.abs(b%1-.5)<.45?.5+.5*sin(PI*(a+Math.floor(b))):0;
+    const weaveHeight=Math.max(over(warp,weft),over(weft+1,warp))-.5;
     const yarn = cos(2*x + 1.7*abs(sin(y))) * .55 + cos(2*y)*.18;
     const pore = exp(-4*(1-cos(x)*cos(y)));
     // Staggered pockets, ventilation holes, crossed twill, paired ribs and jersey loops.
@@ -27,7 +31,7 @@ function weave(id: string) {
       : heavy ? .44*cos(2*x-2*y)+.25*cos(4*x)*cos(2*y)+.14*sin(4*y)
       : interlock ? .36*cos(2*x)+.24*cos(4*x+sin(2*y))+.12*cos(2*y)
       : yarn + .15*cos(4*x-2*y);
-    heights[k]=h+fuzz*(mesh || interlock ? .08 : .23);
+    heights[k]=h+weaveHeight*(heavy?.44:.16)+fuzz*(mesh || interlock ? .08 : .23);
     const c=clamp(239+heights[k]*20-(mesh?80:pique?38:0)*pore);
     color.set([c,c,c,255],4*k);
   }

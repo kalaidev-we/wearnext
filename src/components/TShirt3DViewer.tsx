@@ -1,4 +1,4 @@
-import {idleMotion} from './bakeStudent';
+import {idleMotion,loadBodies} from './bakeStudent';
 import {schoolModels} from './schoolModels';
 import {decorate,seamHeight} from './textile';
 import type {SeamLine} from '../data/customization';
@@ -53,7 +53,10 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
   useEffect(()=>{
     if(!students||plate.current)return;
     const img=new Image();
-    img.onload=()=>{
+    let cancelled=false;
+    img.onload=async()=>{
+      try{await loadBodies()}catch{setFailed(true);return}
+      if(cancelled)return;
       const canvas=document.createElement('canvas');
       canvas.width=1536;canvas.height=1024;
       const ctx=canvas.getContext('2d')!;
@@ -63,7 +66,7 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
     };
     img.onerror=()=>setFailed(true);
     img.src='/assets/school-fit.png';
-    return ()=>{img.onload=img.onerror=null};
+    return ()=>{cancelled=true;img.onload=img.onerror=null};
   },[students]);
   async function exportStudent(){
     if(!plate.current||exporting)return;

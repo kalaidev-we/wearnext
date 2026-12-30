@@ -32,6 +32,7 @@ export function schoolModels(shirt: THREE.Group, bottom: Bottom, color: string, 
     new THREE.MeshStandardMaterial({ color, roughness });
   const cloth = material(color);
   const trim = material(options?.hemColor??cloth.color.clone().multiplyScalar(.63));
+  const leather=material('#221f25',.4),sole=material('#111116',.8),stitch=material('#49454b',.57);
   const sock = material(options?.sockColor??'#f6f5ed');
   const thread = material(options?.threadColor ?? color);
   const young = options?.ageGroup !== 'higher';
@@ -54,7 +55,7 @@ export function schoolModels(shirt: THREE.Group, bottom: Bottom, color: string, 
       parts.get(mat)!.push(geometry);
     }
     const foot=young?(girl?.357:.382):girl?.337:.395;
-    const fitted=bakeStudent((young?0:2)+(girl?1:0),photo,{armX,long:!!long,foot,legScale,trousers:style==='trousers'});
+    const fitted=bakeStudent(young?(girl?1:0):(girl?2:3),photo,{armX,long:!!long,foot,legScale,trousers:style==='trousers'});
     const canvas=document.createElement('canvas');
     canvas.width=canvas.height=1024;
     canvas.getContext('2d')!.putImageData(new ImageData(fitted.atlas,1024,1024),0,0);
@@ -101,10 +102,10 @@ export function schoolModels(shirt: THREE.Group, bottom: Bottom, color: string, 
       sewnPanel([
         [y,0,0], [y,w-.007,d-.006], [y+.022,w,d], [y+.08,w,d],
         ...(pinafore? [[-1.78,.881,.48],[-1.42,.863,.469],[-.95,.786,.412],[-.86,.78,.394]] as Ring[] :
-          [[-1.8,.745,.41], [-1.42,.645,.356], [-1.24,.55,.287]] as Ring[]),
+          [[-1.8,.745,.41], [-1.42,.605,.325], [-1.24,.55,.287]] as Ring[]),
       ], folds, [-1,1]);
     } else {
-      add(cloth, loft([[-1.89,0,0], [-1.78,.58,.319], [-1.63,.7,.378],
+      add(cloth, loft([[-1.764,0,0], [-1.743,.58,.22], [-1.63,.7,.317],
         [-1.42,.667,.36], [-1.2,.553,.257]]));
     }
     for (const s of [-1, 1]) {
@@ -120,6 +121,41 @@ export function schoolModels(shirt: THREE.Group, bottom: Bottom, color: string, 
           add(cloth, loft([[y,.218,.225,foot,-.01], [y+.038,.217,.224,foot,-.01]]));
         }
       }
+      // Rounded shoe last. Voxel Tools box SDF defines the welt and sole profile.
+      const boxDistance=(x:number,z:number)=>{
+        const a=Math.abs(x)-.085,b=Math.abs(z)-.25;
+        return Math.min(Math.max(a,b),0)+Math.hypot(Math.max(a,0),Math.max(b,0))-.143;
+      };
+      function last(y:number,scale:number,heel:number){
+        const ring:number[][]=[];
+        for(let i=0;i<64;i++){
+          const a=i*Math.PI/32;
+          let lo=0,hi=.65;
+          for(let k=0;k<14;k++){
+            const r=(lo+hi)*.5;
+            if(boxDistance(r*sin(a),r*cos(a))>0)hi=r;else lo=r;
+          }
+          ring.push([foot+s*.024+scale*lo*sin(a),y,heel+scale*lo*cos(a)]);
+        }
+        return ring;
+      }
+      const shoe=(mat:THREE.Material,rings:number[][][])=>{
+        const geom=new THREE.BufferGeometry();
+        geom.setAttribute('position',new THREE.Float32BufferAttribute(rings.flat(2),3));
+        const idx:number[]=[];
+        for(let j=1;j<rings.length;j++)for(let i=0;i<64;i++){
+          const a=j*64+i,b=j*64+(i+1)%64;
+          idx.push(a-64,b-64,b,a-64,b,a);
+        }
+        geom.setIndex(idx);geom.computeVertexNormals();add(mat,geom);
+      };
+      shoe(sole,[last(-4.992,0,.137),last(-4.992,.974,.137),last(-4.965,1.045,.137),last(-4.89,1.045,.137),last(-4.875,.987,.137)]);
+      shoe(stitch,[last(-4.91,1.052,.137),last(-4.898,1.052,.137)]);
+      shoe(leather,[last(-4.885,1,.137),last(-4.79,.974,.137),last(-4.752,.908,.12),last(-4.717,.764,.065),last(-4.634,.65,.025),last(-4.575,.62,.023),last(-4.57,0,.023)]);
+      for(let k=0;k<4;k++){
+        const z=.29+.045*k,y=-4.64-.031*k;
+        add(stitch,new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(foot-.098,y,z-.03),new THREE.Vector3(foot,y,z+.012),new THREE.Vector3(foot+.108,y,z-.03)]),12,.009,8));
+      }
       if (style !== 'skirt') {
         const trousers = style === 'trousers';
         const hem = trousers ? -4.667-length*.12 : -2.756-length*.23;
@@ -130,7 +166,7 @@ export function schoolModels(shirt: THREE.Group, bottom: Bottom, color: string, 
           [hem+.28,w,w+.012,foot],[-4.1,.18,.2,foot],[-3.68,.218,.235,foot],[-3.12,.213,.228,foot,.025],[-2.88,.234,.253,foot]] as Ring[] :
           trousers ? [[hem+.15,.252*width,.267*width,foot,.018], [-4.35,.238*width,.255*width,foot],
             [-3.21,.261,.263,foot], [-3,.281,.289,foot,.025], [-2.83,.28,.278,foot]] as Ring[] : []),
-          [-2.43,.309,.32,foot], [-1.944,.346,.35,s*.361], [-1.728,.362,.363,s*.345],
+          [-2.43,.309,.32,foot], [-1.944,.354,.35,s*.361], [-1.728,.368,.37,s*.345],
           [-1.48,.337,.319,s*.329], [-1.314,.276,.245,s*.29],
         ], 0, [s]);
         add(trim, loft([[hem+.045,w+.004,w+.026,foot], [hem+.063,w+.004,w+.026,foot]]));
@@ -174,4 +210,3 @@ export function schoolModels(shirt: THREE.Group, bottom: Bottom, color: string, 
   group.position.y = -(bounds.max.y + bounds.min.y)*scale/2;
   return group;
 }
-

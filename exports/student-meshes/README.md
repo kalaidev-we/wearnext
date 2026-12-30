@@ -1,7 +1,14 @@
 # WearNext student meshes
 
-Four high-density GLBs are generated from the WearNext studio plate in public/assets/school-fit.png. Each contains 649,224 triangles, six UV-mapped surfaces, a 1024 × 1024 embedded colour texture and an 11-bone skeleton with blended weights. These examples retain the reference outfits.
+These are editable uniform examples exported from the same Three.js garment code as the school viewer. Each GLB includes an 11-joint rig and a 1024 × 1024 character texture. The viewer supplies subtle procedural motion and shadow maps. Clothing is static and there are no baked animation clips.
 
-School Uniforms opens directly on a fitted version of the photo mesh. The live garment geometry supports outfit changes, colour, placement and cut editing. Select Download GLB to export the current dressed figure. Motion uses low-amplitude procedural joint rotations in the viewer. The garment layers are static, and the downloadable files do not include animation clips. Shadows are generated in Three.js.
+| Model | Sample uniform | Triangles |
+| --- | --- | ---: |
+| Junior boy | Polo and shorts | 840,344 |
+| Junior girl | Sports collar and skirt | 859,576 |
+| Senior girl | Chudidhar with dupatta | 881,560 |
+| Senior boy | Button shirt and trousers | 848,544 |
 
-Geometry is estimated from single-view silhouettes and local image contrast. The reverse side uses inferred texture samples. This is not calibrated multi-view photogrammetry. No real measurements, unlit albedo or measured depth maps are supplied. Dense meshes may be slower on mobile devices.
+The geometry uses MakeHuman MPFB base topology, Blender subdivision, fitted hair, and procedural garment panels. Face colours are projected from the studio reference in public/assets/school-fit.png. Side and rear details are estimated. The figures are illustrative, with no calibrated multi-view scan or verified body measurements.
+
+The web viewer loads compressed body parts under public/assets/students and builds the clothing separately. The larger GLBs are standalone examples. See [the build instructions](../../tools/students/README.md).
