@@ -42,30 +42,94 @@ function section(rings:Ring[],v:number){
   while(i<rings.length-1&&rings[i][0]<y)i++;
   const a=rings[i-1],b=rings[i];
   const sample=(k:number)=>THREE.MathUtils.lerp(a[k]??0,b[k]??0,(y-a[0])/(b[0]-a[0]));
-  return {y,center:(sample(1)+sample(2))/2,radius:(sample(2)-sample(1))/2,depth:sample(3),z:sample(4)};
+  // Shape-preserving interpolation rounds off the hard ring transitions.
+  const curve=(k:number)=>{
+    const slope=(j:number)=>((rings[j+1][k]??0)-(rings[j][k]??0))/(rings[j+1][0]-rings[j][0]);
+    const tangent=(j:number)=>{
+      if(j===0||j===rings.length-1)return 0;
+      const l=slope(j-1),r=slope(j);
+      return l*r>0?2*l*r/(l+r):0;
+    };
+    const t=(y-a[0])/(b[0]-a[0]);
+    return THREE.MathUtils.lerp(a[k]??0,b[k]??0,t*t*(3-2*t))+(b[0]-a[0])*t*(1-t)*((1-t)*tangent(i-1)-t*tangent(i));
+  };
+  return {y,center:(curve(1)+curve(2))/2,radius:(curve(2)-curve(1))/2,depth:curve(3),z:sample(4)};
 }
 
 const tiles=[[0,0,512,256],[0,256,512,768],[512,0,256,512],[768,0,256,512],[512,512,256,512],[768,512,256,512]];
-export function bakeStudent(index:number,photo:Uint8ClampedArray){
+export type Fit={armX:number;long:boolean;legScale:number;foot:number;trousers:boolean};
+export function bakeStudent(index:number,photo:Uint8ClampedArray,fit?:Fit){
   const f=figures[index],parts=[f.head,f.body,...f.arms,...f.legs];
   const group=new THREE.Group();
   const atlas=new Uint8ClampedArray(1024*1024*4);
+  const headCenter=section(f.head,.55).center;
   const origin=section(f.body,.4).center;
   group.name=['Junior boy','Junior girl','Senior girl','Senior boy'][index];
+  // Local contrast supplies low-amplitude relief, never absolute depth.
+  const light=(x:number,y:number)=>{
+    const i=4*(y*1536+x);
+    return .2126*photo[i]+.7152*photo[i+1]+.0722*photo[i+2];
+  };
+  const contrast=(x:number,y:number)=>{
+    const l=Math.floor(x),t=Math.floor(y),dx=x-l,dy=y-t;
+    const sample=(a:number,b:number)=>THREE.MathUtils.lerp(
+      THREE.MathUtils.lerp(light(l+a,t+b),light(l+a+1,t+b),dx),
+      THREE.MathUtils.lerp(light(l+a,t+b+1),light(l+a+1,t+b+1),dx),dy);
+    return Math.tanh((sample(0,0)-.25*(sample(-3,0)+sample(3,0)+sample(0,-3)+sample(0,3)))/34);
+  };
   const material=new THREE.MeshStandardMaterial({roughness:.84,side:THREE.DoubleSide});
   parts.forEach((rings,part)=>{
     const [x,y,w,h]=tiles[part];
-    const rows=part===0?72:96, cols=part===0?96:64;
+    const rows=part===0?256:part===1?272:240, cols=part===0?288:part===1?240:192;
+    const sign=part%2?1:-1;
+    const sampleRow=(v:number)=>{
+      if(!fit||part===0)return section(rings,v);
+      if(part>=4&&!fit.trousers&&index>=2&&v<.85){
+        // Under trousers the lower legs are occluded. Use the matching exposed leg sample.
+        const donor=figures[index===2?1:0].legs[part-4];
+        return section(donor,.19+.6*v);
+      }
+      const from=part===1?rings[0][0]:part<4?
+        (fit.long?[[550,550],[566,566],[474,474],[499,499]][index][part-2]:[415,417,474,344][index]):
+        (fit.trousers?[919,910,904,909][index]:[716,687,738,563][index]);
+      const to=part===1?[273,278,225,179][index]:rings[rings.length-1][0];
+      return section(rings,(THREE.MathUtils.lerp(from,to,v)-rings[0][0])/(rings[rings.length-1][0]-rings[0][0]));
+    };
     const vertices:number[]=[],uv:number[]=[],indices:number[]=[];
     for(let j=0;j<=rows;j++){
-      const v=j/rows,s=section(rings,v);
+      const v=j/rows,s=sampleRow(v);
       for(let i=0;i<=cols;i++){
         const u=i/cols,t=(u-.5)*2*Math.PI;
         const a=Math.sin(t),b=Math.cos(t);
         // Local relief for the bridge, eye sockets, cheeks and chin.
         const bump=(p:number,q:number,dx:number,dy:number)=>Math.exp(-(((Math.abs(a)-p)/dx)**2+((v-q)/dy)**2));
         const face=part===0&&b>0?.27*bump(0,.62,.16,.12)-.075*bump(.36,.51,.21,.07)+.08*bump(.52,.66,.27,.12)+.11*bump(0,.86,.45,.1):0;
-        vertices.push(s.center-origin+s.radius*a,510-s.y,s.z+s.depth*(b+face));
+        const detail=b>0?contrast(s.center+a*(s.radius-2),s.y)*b*b*Math.sin(Math.PI*v):0;
+        const fold=part===1&&!fit?.026*detail:.012*detail;
+        const ridge=fold+.008*Math.sin(17*t+v*6)*Math.sin(9*t-v*3)*Math.sin(Math.PI*v);
+        if(!fit)vertices.push(s.center-origin+s.radius*a,510-s.y,s.z+s.depth*(b+face+ridge));
+        else if(part===0){
+          const height=index<2?1.27:1.13;
+          const scale=height/(rings[rings.length-1][0]-rings[0][0]);
+          vertices.push((s.center-headCenter+s.radius*a)*scale,1.54+(1-v)*height,(s.z+s.depth*(b+face+ridge))*scale);
+        }else if(part===1){
+          const r=.206+.065*Math.pow(v,4);
+          vertices.push(a*r,1.79-.85*v,b*r*.93);
+        }else if(part<4){
+          const start=fit.long?-1.11:.31;
+          const height=fit.long?.76:2.18;
+          const r=THREE.MathUtils.clamp(s.radius*.009,.087,.182);
+          const knuckle=THREE.MathUtils.smoothstep(v,fit.long?.57:.83,1);
+          const taper=1-.16*knuckle*(.5+.5*Math.cos(4*Math.PI*a));
+          vertices.push(sign*(fit.armX+.036*Math.sin(v*Math.PI))+a*r*taper,start-height*v,
+            (fit.long?.145:.16*v)+b*r*(1+ridge));
+        }else{
+          const ankle=fit.trousers?0:.86;
+          const legY=fit.trousers?-4.44-.552*v:-2.3-2.692*v;
+          const shoe=THREE.MathUtils.smoothstep(v,ankle,fit.trousers?.78:1);
+          const radius=fit.trousers?.16+.088*shoe:.16+.045*Math.sin(Math.PI*v)+.088*shoe;
+          vertices.push(sign*fit.foot+a*radius,-1.42+(legY+1.42)*fit.legScale,.14*shoe+b*(radius+.19*shoe));
+        }
         uv.push((x+3+u*(w-6))/1024,1-(y+3+v*(h-6))/1024);
         if(i&&j){
           const k=j*(cols+1)+i;
@@ -81,19 +145,29 @@ export function bakeStudent(index:number,photo:Uint8ClampedArray){
     geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
     geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
     geo.setIndex(indices);geo.computeVertexNormals();
-    const mesh=new THREE.Mesh(geo,material);
+    // Both UV seam vertices must have the same smooth shading normal.
+    const normals=geo.getAttribute('normal');
+    const n=new THREE.Vector3(),m=new THREE.Vector3();
+    for(let row=0;row<=rows;row++){
+      const left=row*(cols+1),right=left+cols;
+      n.fromBufferAttribute(normals,left).add(m.fromBufferAttribute(normals,right)).normalize();
+      normals.setXYZ(left,n.x,n.y,n.z);normals.setXYZ(right,n.x,n.y,n.z);
+    }
+    const mesh=new THREE.SkinnedMesh(geo,material);
+    mesh.castShadow=mesh.receiveShadow=true;
     mesh.name=['Head','Uniform','Right arm','Left arm','Right leg','Left leg'][part];
     group.add(mesh);
     // Sample the visible half directly. Bake unseen surfaces from narrow cloth or hair strips.
     for(let j=0;j<h;j++){
       const v=THREE.MathUtils.clamp((j-3)/(h-6),0,1);
-      const s=section(rings,v);
+      const s=sampleRow(v);
+      const back=part===0?section(rings,.12+.13*v):s;
       for(let i=0;i<w;i++){
         const t=(THREE.MathUtils.clamp((i-3)/(w-6),0,1)-.5)*2*Math.PI;
         const rear=Math.cos(t)<0, lateral=Math.sin(t);
-        const back=part===0?section(rings,.12+.13*v):s;
+
         const pixel=(q:typeof s,axis:number)=>4*(Math.round(q.y)*1536+Math.round(q.center+axis*Math.max(1,q.radius-2)));
-        const front=pixel(s,lateral),other=pixel(back,part===1?-.45+.16*lateral:.62*lateral);
+        const front=pixel(s,fit&&part===1?.61*lateral:lateral),other=pixel(back,part===1?-.45+.16*lateral:.62*lateral);
         const mix=rear?THREE.MathUtils.smoothstep(-Math.cos(t),0,.32):0;
         const start=4*((y+j)*1024+x+i);
         for(let k=0;k<3;k++)atlas[start+k]=THREE.MathUtils.lerp(photo[front+k],photo[other+k],mix);
@@ -101,6 +175,68 @@ export function bakeStudent(index:number,photo:Uint8ClampedArray){
       }
     }
   });
-  group.scale.setScalar(.003);
+  rigStudent(group);
+  if(!fit)group.scale.setScalar(.003);
   return {group,atlas,material};
+}
+
+// Shared skeleton, with blended joint weights along each traced section.
+function rigStudent(group:THREE.Group){
+  const meshes=group.children.slice() as THREE.SkinnedMesh[];
+  const bones:THREE.Bone[]=[];
+  const points:THREE.Vector3[]=[];
+  const joint=(name:string,part:number,v:number,parent=-1)=>{
+    const geo=meshes[part].geometry;
+    geo.computeBoundingBox();
+    const box=geo.boundingBox!,point=box.getCenter(new THREE.Vector3());
+    point.y=THREE.MathUtils.lerp(box.max.y,box.min.y,v);
+    const bone=new THREE.Bone();
+    bone.name=name;
+    bone.position.copy(point);
+    if(parent>=0)bone.position.sub(points[parent]);
+    (bones[parent]??group).add(bone);
+    points.push(point);bones.push(bone);
+    return bones.length-1;
+  };
+  const root=joint('Hips',1,.95);
+  const spine=joint('Spine',1,.42,root);
+  const head=joint('HeadJoint',0,.96,spine);
+  const links=[[head,head],[spine,root]];
+  for(let i=2;i<6;i++){
+    const arm=i<4,side=i%2?'Left':'Right';
+    const start=joint(side+(arm?'Shoulder':'Hip'),i,.04,arm?spine:root);
+    links.push([start,joint(side+(arm?'Elbow':'Knee'),i,.5,start)]);
+  }
+  group.updateMatrixWorld(true);
+  const skeleton=new THREE.Skeleton(bones);
+  meshes.forEach((mesh,i)=>{
+    const geo=mesh.geometry,p=geo.getAttribute('position'),box=geo.boundingBox!;
+    const ids=new Uint16Array(p.count*4),weights=new Float32Array(p.count*4);
+    for(let j=0;j<p.count;j++){
+      const v=(box.max.y-p.getY(j))/(box.max.y-box.min.y);
+      const mix=THREE.MathUtils.smoothstep(v,.34,.66);
+      ids[4*j]=links[i][0];ids[4*j+1]=links[i][1];
+      weights[4*j]=1-mix;weights[4*j+1]=mix;
+    }
+    geo.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(ids,4));
+    geo.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
+    mesh.bind(skeleton,new THREE.Matrix4());
+    mesh.frustumCulled=false;
+  });
+}
+
+export function idleMotion(group:THREE.Group){
+  const head=group.getObjectByName('HeadJoint')!;
+  const right=group.getObjectByName('RightElbow')!,left=group.getObjectByName('LeftElbow')!;
+  let last=-1;
+  return (ms:number)=>{
+    if(ms-last<40)return false;
+    last=ms;
+    const t=ms*.001;
+    const noise=(x:number)=>Math.sin(x)+.38*Math.sin(2.37*x+.83)+.13*Math.cos(3.71*x);
+    head.rotation.y=.036*noise(t*.66);
+    head.rotation.x=.012*noise(t*1.3);
+    left.rotation.x=.014*noise(t*.92);right.rotation.x=.014*noise(t*.83+.67);
+    return true;
+  };
 }

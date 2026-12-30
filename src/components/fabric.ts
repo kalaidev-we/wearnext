@@ -56,7 +56,12 @@ export const fabricSwatch=(id:string)=>tile(id).swatch;
 export function knitMaps(id:string) {
   const {color,normals,repeat}=tile(id);
   function texture(data:Uint8Array) {
-    const map=new THREE.DataTexture(data,tileSize,tileSize);
+    // GLTFExporter draws the normal map to a canvas when adjusting tangent orientation.
+    const surface=document.createElement('canvas');
+    surface.width=surface.height=tileSize;
+    surface.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data),tileSize,tileSize),0,0);
+    const map=new THREE.CanvasTexture(surface);
+    map.flipY=false;
     map.wrapS=map.wrapT=THREE.RepeatWrapping;
     map.repeat.set(repeat,repeat);
     map.generateMipmaps=true;

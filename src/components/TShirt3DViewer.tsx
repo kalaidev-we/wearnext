@@ -1,4 +1,4 @@
-import {hairMotion} from './hairMotion';
+import {idleMotion} from './bakeStudent';
 import {schoolModels} from './schoolModels';
 import {decorate,seamHeight} from './textile';
 import type {SeamLine} from '../data/customization';
@@ -42,7 +42,39 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
   const seamDrag=useRef<{id:number;line:number;point:number}|null>(null);
   const placementPointer=useRef<number|null>(null);
   const dirty = useRef(true);
-  const hairStep=useRef<ReturnType<typeof hairMotion>>(undefined);
+  const motion=useRef<ReturnType<typeof idleMotion>>(undefined);
+  const dressed=useRef<THREE.Group|null>(null);
+  const plate=useRef<Uint8ClampedArray|null>(null);
+  const [loaded,setLoaded]=useState(false);
+  const [failed,setFailed]=useState(false);
+  const [animateStudent,setAnimateStudent]=useState(()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [exporting,setExporting]=useState(false);
+  const [exportError,setExportError]=useState(false);
+  useEffect(()=>{
+    if(!students||plate.current)return;
+    const img=new Image();
+    img.onload=()=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=1536;canvas.height=1024;
+      const ctx=canvas.getContext('2d')!;
+      ctx.drawImage(img,0,0);
+      plate.current=ctx.getImageData(0,0,1536,1024).data;
+      setLoaded(true);
+    };
+    img.onerror=()=>setFailed(true);
+    img.src='/assets/school-fit.png';
+    return ()=>{img.onload=img.onerror=null};
+  },[students]);
+  async function exportStudent(){
+    if(!plate.current||exporting)return;
+    setExporting(true);setExportError(false);
+    const {model,release}=presentation(config,prints,plate.current);
+    try{
+      const {GLTFExporter}=await import('three/examples/jsm/exporters/GLTFExporter.js');
+      const result=await new GLTFExporter().parseAsync(model,{binary:true});
+      if(result instanceof ArrayBuffer)download(new Blob([result],{type:'model/gltf-binary'}),[config.ageGroup,config.student,'uniform.glb'].join('-'));
+    }catch{setExportError(true)}finally{release();setExporting(false)}
+  }
   const dialog=useRef<HTMLDialogElement>(null);
   const sheet=useRef<HTMLCanvasElement>(null);
   const capture=useRef<(output:TShirtConfig[],prints:Prints,save:boolean)=>void>(()=>{});
@@ -117,7 +149,7 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
     const key = new THREE.DirectionalLight(0xfffdfb, 2.85);
     key.position.set(4.8, 6, 4.5);
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(2048,2048);
     Object.assign(key.shadow.camera, { left: -2, right: 2, top: 2, bottom: -2, near: 4, far: 13 });
     key.shadow.camera.updateProjectionMatrix();
     key.shadow.normalBias = 0.009;
@@ -135,6 +167,10 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
 
     const shirtGroup = new THREE.Group();
     scene.add(shirtGroup);
+    const floor=new THREE.Mesh(new THREE.PlaneGeometry(18,18),new THREE.ShadowMaterial({opacity:.32}));
+    floor.rotation.x=-Math.PI/2;floor.position.y=-1.505;floor.receiveShadow=true;
+    floor.name='Contact shadows';floor.visible=false;
+    scene.add(floor);
     shirtGroupRef.current = shirtGroup;
 
     capture.current=(rows,art,save)=>{
@@ -151,7 +187,7 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
       try{
         renderer.setPixelRatio(1);renderer.setSize(tile,tile,false);
         rows.forEach((c,row)=>{
-          const {model,release}=presentation(c,art);
+          const {model,release}=presentation(c,art,plate.current);
           stage.add(model);
           try{
             const y=64+row*(tile+80);
@@ -210,7 +246,7 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
         }
       }
       controls.update();
-      if(hairStep.current?.(controls.getAzimuthalAngle(),performance.now()))dirty.current=true;
+      if(!document.hidden&&motion.current?.(performance.now()))dirty.current=true;
       if (dirty.current) {
         renderer.render(scene, camera);
         dirty.current = false;
@@ -233,7 +269,7 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
           }
         }
       });
-      key.shadow.dispose();
+      floor.geometry.dispose();floor.material.dispose();key.shadow.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -328,28 +364,51 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
     return ()=>dispose.forEach(fn=>fn());
   }, [prints, meshKey, inspect]);
 
+  // Reuse the heavy student geometry for print dragging, cut edits and colour changes.
+  const studentKey=JSON.stringify([config.ageGroup,config.student,config.sleeveStyle,config.fitStyle,
+    config.collarStyle,config.bottom,config.bottomColor,config.bottomLength,config.bottomWidth,
+    config.uniform,config.hemColor,config.sockColor,config.pleats,config.threadColor]);
+  const rig=useRef<THREE.Group|null>(null);
   useEffect(()=>{
     const shirt=shirtGroupRef.current;
-    if(!shirt||!shirt.parent||!students)return;
-    const shared=new Set(shirt.children.map(o=>(o as THREE.Mesh).geometry));
-    const pair=schoolModels(shirt,config.bottom??'pair',config.bottomColor??'#243450',config);
-    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)hairStep.current=hairMotion(pair);
-    shirt.visible=false;
+    if(!shirt?.parent)return;
+    shirt.visible=!students;
+    const floor=shirt.parent.getObjectByName('Contact shadows')!;
+    floor.visible=students;
+    if(!students||!plate.current)return;
+    const pair=schoolModels(shirt,config.bottom??'pair',config.bottomColor??'#243450',config,plate.current);
+    dressed.current=pair.getObjectByName('Live garment') as THREE.Group;
+    rig.current=pair;
     shirt.parent.add(pair);
+    pair.updateMatrixWorld(true);
     dirty.current=true;
     return ()=>{
-      shirt.visible=true;
-      hairStep.current=undefined;
+      motion.current=undefined;dressed.current=null;rig.current=null;
       pair.removeFromParent();
-      pair.traverse(o=>{
-        if(o instanceof THREE.Mesh&&!shared.has(o.geometry)){
-          o.geometry.dispose();
-          for(const m of [o.material].flat())m.dispose();
-        }
-      });
+      pair.getObjectByName('Live garment')?.removeFromParent();
+      disposeStudent(pair);
       dirty.current=true;
     };
-  },[students,config,prints,inspect]);
+  },[students,studentKey,loaded]);
+
+  useEffect(()=>{
+    const garment=dressed.current,source=shirtGroupRef.current;
+    if(!garment||!source)return;
+    // Share live material and geometry references. Only the view transform differs.
+    garment.clear();
+    for(const panel of source.children)garment.add(panel.clone());
+    garment.updateMatrixWorld(true);
+    dirty.current=true;
+  },[config,prints,inspect,loaded,students]);
+
+  useEffect(()=>{
+    const pair=rig.current;
+    if(!pair)return;
+    const active=animateStudent&&!editing&&!cutting&&!inspect;
+    motion.current=active?idleMotion(pair):undefined;
+    if(!active)pair.traverse(obj=>{if(obj instanceof THREE.Bone)obj.rotation.set(0,0,0)});
+    dirty.current=true;
+  },[animateStudent,editing,cutting,inspect,studentKey,students,loaded]);
 
   const setView = (view: CameraView) => {
     setActiveView(view);
@@ -371,13 +430,18 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
       targetCamPosRef.current=null;
       const detail=detailLabel ? labelView(detailLabel) :
         {target:new THREE.Vector3(.32,.09,.41),offset:new THREE.Vector3(.14,.09,.91)};
+      if(students&&dressed.current){
+        const model=dressed.current.parent!;
+        detail.target.applyMatrix4(model.matrixWorld);
+        detail.offset.multiplyScalar(model.getWorldScale(new THREE.Vector3()).y);
+      }
       controls.target.copy(detail.target);
       camera.position.copy(detail.target).add(detail.offset);
       controls.update();
       dirty.current=true;
     } else if(previousDetail.current) setView('front');
     previousDetail.current=!!inspect;
-  },[inspect,detailLabel]);
+  },[inspect,detailLabel,students,loaded]);
 
   useEffect(() => {
     if (!editing) return;
@@ -395,7 +459,8 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
   }, [editing,config.collarStyle]);
 
   function hit(e:React.PointerEvent<HTMLDivElement>) {
-    const layer = editing && layers.current[editing];
+    const source=editing&&layers.current[editing];
+    const layer=source&&dressed.current?dressed.current.children[shirtGroupRef.current!.children.indexOf(source)]:source;
     if (!layer?.visible || !cameraRef.current) return;
     const rect=e.currentTarget.getBoundingClientRect();
     const ray=new THREE.Raycaster();
@@ -404,7 +469,7 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
     return ray.intersectObject(layer,false)[0]?.uv;
   }
   function positionArt(e:React.PointerEvent<HTMLDivElement>) {
-    const group=shirtGroupRef.current,camera=cameraRef.current;
+    const group=dressed.current??shirtGroupRef.current,camera=cameraRef.current;
     if(!camera||!group) return false;
     const r=e.currentTarget.getBoundingClientRect();
     const ray=new THREE.Raycaster();
@@ -419,7 +484,7 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
   },[cutting,students]);
 
   function editSeam(e:React.PointerEvent<HTMLDivElement>,start:boolean) {
-    const camera=cameraRef.current,group=shirtGroupRef.current,lines=config.cuts;
+    const camera=cameraRef.current,group=dressed.current??shirtGroupRef.current,lines=config.cuts;
     if(!camera||!group||!lines?.length)return false;
     const rect=e.currentTarget.getBoundingClientRect();
     const ray=new THREE.Raycaster();
@@ -476,6 +541,12 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
   }
   return (
     <div className="relative flex h-full w-full flex-col">
+      {students&&<div className="absolute top-1 left-3 z-20 flex gap-2 text-xs text-white">
+        {!loaded?<span>{failed?'Student texture could not load':'Loading student…'}</span>:<>
+        <button className="rounded-full bg-white/15 px-3 py-2" aria-pressed={animateStudent} onClick={()=>setAnimateStudent(v=>!v)}>Motion {animateStudent?'on':'off'}</button>
+        <button className="rounded-full bg-white/15 px-3 py-2" disabled={exporting} onClick={exportStudent}>{exporting?'Exporting…':exportError?'Retry GLB':'Download GLB'}</button>
+        </>}
+      </div>}
       {canEditCuts&&<button type="button" aria-pressed={cutting}
         className="absolute top-2 right-4 z-20 cursor-pointer rounded-full border border-white/40 bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow aria-pressed:bg-orange-600"
         onClick={()=>{seamDrag.current=null;setAutoRotate(false);setEditCuts(!cutting)}}>
@@ -534,8 +605,8 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
             </button>
           ))}
 
-          <button className="cursor-pointer px-1 text-xs font-bold" onClick={()=>capture.current(rowsFor(scope),prints,false)}>Final preview</button>
-          <button className="inline-flex cursor-pointer items-center gap-1 px-2 text-xs font-semibold" onClick={()=>capture.current(rowsFor(scope),prints,true)} title="Download all six views">
+          <button className="cursor-pointer px-1 text-xs font-bold" disabled={students&&!loaded} onClick={()=>capture.current(rowsFor(scope),prints,false)}>Final preview</button>
+          <button className="inline-flex cursor-pointer items-center gap-1 px-2 text-xs font-semibold" disabled={students&&!loaded} onClick={()=>capture.current(rowsFor(scope),prints,true)} title="Download all six views">
             <Download size={15}/> PNG
           </button>
           <span className="mx-0.5 h-4 w-px bg-[#0B1F3A]/12" aria-hidden="true" />
@@ -569,7 +640,21 @@ export function TShirt3DViewer({ output,scope,setScope,config, students, cutsPan
   );
 }
 
-function presentation(c:TShirtConfig,art:Prints){
+function disposeStudent(root:THREE.Object3D){
+  const skeletons=new Set<THREE.Skeleton>();
+  root.traverse(obj=>{
+    if(obj instanceof THREE.SkinnedMesh){
+      skeletons.add(obj.skeleton);obj.material.map?.dispose();
+    }
+    if(obj instanceof THREE.Mesh){
+      obj.geometry.dispose();
+      for(const mat of [obj.material].flat())mat.dispose();
+    }
+  });
+  skeletons.forEach(s=>s.dispose());
+}
+
+function presentation(c:TShirtConfig,art:Prints,photo:Uint8ClampedArray|null){
   const group=new THREE.Group(), maps=knitMaps(c.fabricId);
   const surfaces=tailor(group,c,maps);
   const label=addLabel(group,c,false);
@@ -587,9 +672,9 @@ function presentation(c:TShirtConfig,art:Prints){
     }else geo?.dispose();
     art[side].forEach((d,i)=>{if(d.anchor&&hasArt(d)){const fn=projectPrint(group,d,i);if(fn)cleanup.push(fn)}});
   }
-  const model=c.category===1?schoolModels(group,c.bottom??'pair',c.bottomColor??'#243450',c):group;
+  const model=c.category===1?schoolModels(group,c.bottom??'pair',c.bottomColor??'#243450',c,photo!):group;
   return {model,release(){
-    model.traverse(obj=>{if(obj instanceof THREE.Mesh){obj.geometry.dispose();for(const mat of [obj.material].flat())mat.dispose()}});
+    disposeStudent(model);
     cleanup.forEach(fn=>fn());label?.();finish?.();maps.map.dispose();maps.normalMap.dispose();
   }};
 }

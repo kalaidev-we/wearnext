@@ -40,7 +40,6 @@ import {
   type FabricShade,
   type TShirtConfig,
 } from '../data/customization';
-import {PhotoPreview} from './PhotoPreview';
 import { TShirt3DViewer } from './TShirt3DViewer';
 
 type OptionPanelId =
@@ -172,9 +171,7 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
   const studio=useStudio();
   const {setConfig,setPrints,history:{current:{config,prints}}}=studio;
   const [catalog,showCatalog]=useState(true);
-  const [models,showModels]=useState(true);
   const category=config.category??0;
-  const [photo,setPhoto]=useState(false);
   const school=category===1;
   const project=studio.history.current;
   const age=config.ageGroup??'lower', scope=project.scope??age;
@@ -268,7 +265,7 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
         return id===1?switchStudent(base,'boy','lower'):base;
       });
     }
-    setActivePanel('colors');showModels(true);showCatalog(false);setActiveZone('body');window.scrollTo(0,0);
+    setActivePanel('colors');showCatalog(false);setActiveZone('body');window.scrollTo(0,0);
   };
   if(catalog) return <section className="h-full overflow-auto bg-[#f3f6fa] px-5 py-8 text-[#0B1F3A]">
     <div className="mx-auto max-w-6xl">
@@ -286,7 +283,7 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
       </div>
     </div>
   </section>;
-  const students=school&&models&&!['logo','cuts','fabric','labels','pockets'].includes(activePanel);
+  const students=school;
   return (
     <div className="flex w-full flex-col bg-[#F5F8FC] text-[#0B1F3A] lg:h-full lg:flex-row lg:overflow-hidden">
       {/* LEFT / CENTER: Full-Screen 3D T-Shirt Studio */}
@@ -313,14 +310,13 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
         </div>
 
         {school&&<div className="z-10 mx-auto flex flex-wrap items-center justify-center gap-2 p-2 text-xs text-white">
-          <button className="cursor-pointer rounded-full border border-white/50 px-3 py-2 font-semibold aria-pressed:bg-orange-600" aria-pressed={photo} onClick={()=>{setPhoto(!photo);setPlacing(false)}}>{photo?'View 3D':'Photo mockup'}</button>
           <select aria-label="Age group" className="rounded-lg bg-slate-800 p-2" value={age} onChange={e=>{
             const next=e.target.value as typeof age;
-            studio.commit(p=>switchStudent(p,config.student??'boy',next,'both'));showModels(true)
+            studio.commit(p=>switchStudent(p,config.student??'boy',next,'both'));
           }}><option value="lower">Lower (10–12)</option><option value="higher">Higher (17–18)</option></select>
           {(['boy','girl'] as const).map(person=><button key={person} aria-pressed={(config.student??'boy')===person}
             className="rounded-full border border-white/40 px-4 py-1.5 aria-pressed:bg-white aria-pressed:text-slate-900 cursor-pointer"
-            onClick={()=>{if((config.student??'boy')!==person)studio.commit(p=>switchStudent(p,person,age,scope));showModels(true)}}>
+            onClick={()=>{if((config.student??'boy')!==person)studio.commit(p=>switchStudent(p,person,age,scope));}}>
             {person==='boy'?'Boy':'Girl'}</button>)}
           {([config.student??'boy'] as const).map(person=>{
             const i=person==='boy'?0:1;
@@ -331,14 +327,14 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
               const uniform=value==='pinafore'||value==='chudidhar'?value:'standard';
               const bottom=uniform==='pinafore'?'skirt':uniform==='chudidhar'?'trousers':value as TShirtConfig['bottom'];
               studio.commit(p=>{const next=switchStudent(p,person,age,scope);return {...next,config:{...next.config,uniform,bottom,collarStyle:uniform==='chudidhar'?'mandarin':'shirt-point',sleeveStyle:uniform==='chudidhar'?'full':'half'}}});
-              setActivePanel('bottoms');showModels(true)
+              setActivePanel('bottoms');
             }}><option value="pinafore">Pinafore</option><option value="skirt">Skirt + Shirt</option><option value="chudidhar">Chudidhar</option><option value="trousers">Trousers + Shirt</option><option value="shorts">Shorts + Shirt</option></select></label>
           })}
         </div>}
         {/* Massive Interactive 3D T-Shirt Canvas */}
         <div className="relative flex-1 min-h-[405px] lg:min-h-0">
-          {school&&photo?<PhotoPreview index={(age==='lower'?0:2)+(config.student==='girl'?1:0)} rows={output} prints={prints} scope={age}/>:<TShirt3DViewer output={output} scope={scope} setScope={value=>studio.commit(p=>({...p,scope:value}))} students={students} cutsPanel={activePanel==='cuts'} onCut={cuts=>studio.commit(p=>({...p,config:{...p.config,cuts}}),'seams')} placing={placing && activePanel==='logo' && hasArt(prints[side][index])}
-            place={anchor=>updateLayer(index,{anchor})} stopPlacing={()=>setPlacing(false)} inspect={activePanel==='labels'?'labels':activePanel==='fabric'?'fabric':null} select={select} move={(i,x,y)=>updateLayer(i,{x,y})} config={config} prints={prints} editing={activePanel === 'logo' ? side : null} />}
+          <TShirt3DViewer output={output} scope={scope} setScope={value=>studio.commit(p=>({...p,scope:value}))} students={students} cutsPanel={activePanel==='cuts'} onCut={cuts=>studio.commit(p=>({...p,config:{...p.config,cuts}}),'seams')} placing={placing && activePanel==='logo' && hasArt(prints[side][index])}
+            place={anchor=>updateLayer(index,{anchor})} stopPlacing={()=>setPlacing(false)} inspect={activePanel==='labels'?'labels':activePanel==='fabric'?'fabric':null} select={select} move={(i,x,y)=>updateLayer(i,{x,y})} config={config} prints={prints} editing={activePanel === 'logo' ? side : null} />
         </div>
       </div>
 
@@ -347,11 +343,10 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 p-3">
           <label className="flex flex-1 items-center gap-3 text-sm font-bold text-slate-900">Customize
             <select className="min-w-32 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5" value={activePanel}
-              onChange={e=>{const id=e.target.value as OptionPanelId;setActivePanel(id);if(id==='bottoms')showModels(true)}}>
+              onChange={e=>{const id=e.target.value as OptionPanelId;setActivePanel(id);}}>
               {OPTION_TABS.filter(t=>school||t.id!=='bottoms').filter(t=>t.id!=='buttons'||shirt||['polo','mandarin'].includes(config.collarStyle)).map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
           </label>
-          {school&&!photo&&(<button className="cursor-pointer rounded-full bg-orange-600 px-3 py-1.5" onClick={()=>{showModels(!students);if(!students)setActivePanel('colors')}}>{students?'Edit shirt':'View student'}</button>)}
         </div>
         <StudioTools studio={studio}/>
         {/* Scrollable Active Control Panel Body */}
@@ -409,7 +404,7 @@ export function CustomizationPage({ onGoHome, onGoQuote }: CustomizationPageProp
                 key={z.id}
                 type="button"
                 onClick={() => {
-                  setActiveZone(z.id);if(z.id==='thread'||z.id==='bottom')showModels(true);
+                  setActiveZone(z.id);
                   setActivePanel('colors');
                 }}
                 className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-semibold backdrop-blur-md transition-all ${
